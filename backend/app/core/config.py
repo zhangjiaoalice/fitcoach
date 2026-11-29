@@ -33,6 +33,10 @@ class Settings(BaseSettings):
     zhipu_embedding_model: str = "embedding-3"
     zhipu_base_url: str = "https://open.bigmodel.cn/api/paas/v4"
 
+    # 联网检索 (博查ai搜索) - 受控补充层
+    bocha_api_key: str = ""
+    bocha_base_url: str = "https://api.bocha.cn/v1/ai-search"
+
 
 @lru_cache
 def get_settings() -> Settings:
