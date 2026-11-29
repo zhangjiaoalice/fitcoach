@@ -6,7 +6,6 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import Mascot from "../components/Mascot.vue";
 
-// ✅ 1. API：全部真接口
 import { getRecordSummary, type RecordSummary } from "../api/record";
 import { listDietLogs, listWorkoutLogs } from "../api/logs";
 import type { DietLogOut, WorkoutLogOut } from "../api/types";
@@ -15,7 +14,7 @@ import { on as onBus } from "../lib/eventBus";
 const router = useRouter();
 
 // ─────────────────────────── 常量（暂时写死，Round 2 从 profile 推） ───────────────────────────
-// TODO(Round 2): 这几个目标值应该根据画像(BMR + 目标减脂速度)算出来，从 /profile 读 or 后端 summary 带出
+// 这几个目标值应该根据画像(BMR + 目标减脂速度)算出来，从 /profile 读 or 后端 summary 带出
 const DIET_TARGET_KCAL = 1800;
 const WATER_TARGET_ML = 2000;
 // 1800 kcal × 50% / 4 = 225g 碳水；×20% / 4 = 90g 蛋白；×30% / 9 = 60g 脂肪
@@ -30,23 +29,30 @@ const dietLogs = ref<DietLogOut[]>([]);
 const workoutLogs = ref<WorkoutLogOut[]>([]);
 const WORKOUT_ICONS = { cardio: "🏃", stretch: "🧘", strength: "🏋️" } as const;
 
-// ─────────────────────────── 数据加载 ───────────────────────────
-function todayISO(): string {
-  // "YYYY-MM-DD"，和后端 log_date 字段格式对齐
-  const d = new Date();
+// ─────────────────────────── 日期工具 + 选中日期状态 ───────────────────────────
+// 用本地时区手动格式化，不用 toISOString()（那是 UTC，东八区会差一天）
+function toISO(d: Date): string {
   const m = String(d.getMonth() + 1).padStart(2, "0");
   const day = String(d.getDate()).padStart(2, "0");
   return `${d.getFullYear()}-${m}-${day}`;
 }
+function fromISO(s: string): Date {
+  const [y, m, d] = s.split("-").map(Number);
+  return new Date(y, m - 1, d); // 注意月份 0-based
+}
 
+const selectedDate = ref(toISO(new Date())); // 当前选中的日期，默认今天
+const todayStr = toISO(new Date());          // 今天，用于禁止切换到未来
+
+// ─────────────────────────── 数据加载 ───────────────────────────
 async function loadAll(): Promise<void> {
   loading.value = true;
   errorMsg.value = null;
   try {
     const [s, d, w] = await Promise.all([
-      getRecordSummary(),
-      listDietLogs(todayISO()),
-      listWorkoutLogs(todayISO()),
+      getRecordSummary(selectedDate.value),
+      listDietLogs(selectedDate.value),
+      listWorkoutLogs(selectedDate.value),
     ]);
     summary.value = s;
     dietLogs.value = d;
@@ -74,7 +80,11 @@ onMounted(() => {
   loadAll();
 
   unsubscribeDataChanged = onBus("data-changed", (payload) => {
-    console.debug("[Dashboard] data-changed from", payload.source, payload.scope);
+    console.debug(
+      "[Dashboard] data-changed from",
+      payload.source,
+      payload.scope
+    );
     void loadAll();
   });
 });
@@ -85,11 +95,27 @@ onBeforeUnmount(() => {
   unsubscribeDataChanged = null;
 });
 
-// ─────────────────────────── 日期显示 ───────────────────────────
+// ─────────────────────────── 日期显示 + 切换 ───────────────────────────
 const today = computed(() => {
-  const d = new Date();
-  return `${d.getMonth() + 1}月${d.getDate()}日`;
+  const d = fromISO(selectedDate.value);
+  const label = `${d.getMonth() + 1}月${d.getDate()}日`;
+  if (selectedDate.value === todayStr) return `今天 · ${label}`;
+  const weekdays = "日一二三四五六";
+  return `${label} 周${weekdays[d.getDay()]}`;
 });
+
+// 切换日期：delta=-1 前一天，+1 后一天；不允许切到未来
+function shiftDay(delta: number): void {
+  const d = fromISO(selectedDate.value);
+  d.setDate(d.getDate() + delta);
+  const next = toISO(d);
+  if (next > todayStr) return; // 未来没数据，禁止
+  if (next === selectedDate.value) return;
+  selectedDate.value = next;
+  void loadAll();
+}
+
+const canGoNext = computed(() => selectedDate.value < todayStr);
 
 // ─────────────────────────── 饮食：热量 / 评分 / 半圆仪表 ───────────────────────────
 //  从 summary.diet.kcal 取当日摄入，null 时取 0
@@ -258,9 +284,13 @@ function startWorkout(): void {
     <header class="hd">
       <button class="iconbtn">‹</button>
       <div class="date-pill">
-        <span class="arrow">◂</span>
+        <span class="arrow" @click="shiftDay(-1)">◂</span>
         <span class="date-txt">{{ today }}</span>
-        <span class="arrow">▸</span>
+        <span
+          class="arrow"
+          :class="{ disabled: !canGoNext }"
+          @click="shiftDay(1)"
+        >▸</span>
       </div>
       <div class="user-slot">
         <Mascot type="momo" variant="avatar" :size="36" />
@@ -583,6 +613,15 @@ function startWorkout(): void {
   color: var(--text-3);
   font-size: 12px;
   cursor: pointer;
+  user-select: none;
+  padding: 2px 6px;
+}
+.date-pill .arrow:hover:not(.disabled) {
+  color: var(--primary);
+}
+.date-pill .arrow.disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
 }
 .date-pill .date-txt {
   font-size: 14px;

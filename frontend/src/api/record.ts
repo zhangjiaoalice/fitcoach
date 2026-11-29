@@ -39,6 +39,7 @@ export interface RecordSummary {
   sleep: SleepSummary | null;
 }
 
-export async function getRecordSummary(): Promise<RecordSummary> {
-  return await apiFetch<RecordSummary>("/record/summary");
+export async function getRecordSummary(logDate?:string): Promise<RecordSummary> {
+  const q = logDate ? `?log_date=${logDate}` : '';
+  return await apiFetch<RecordSummary>("/record/summary" + q);
 }
