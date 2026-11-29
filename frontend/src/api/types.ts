@@ -118,7 +118,8 @@ export interface AgentToolCall {
 
 export interface ChatIn {
   message: string;
-  history?: {role: string, content: string}[]
+  history?: {role: string, content: string}[];
+  session_id?: string;
 }
 
 export interface ChatOut {

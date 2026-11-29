@@ -9,6 +9,7 @@
  */
 
 const TOKEN_KEY = "fitcoach_token";
+const SESSION_KEY = "fitcoach_session_id";
 let redirecting = false;
 
 export function getToken(): string | null {
@@ -21,6 +22,7 @@ export function setToken(token: string): void {
 
 export function clearToken(): void {
   localStorage.removeItem(TOKEN_KEY);
+  clearSession()
 }
 
 export function handleUnauthorized() {
@@ -97,3 +99,20 @@ export class ApiError extends Error {
     this.name = "ApiError";
   }
 }
+
+// 获取当前会话ID；没有就生成一个新的（每个浏览器一个，跨刷新保持）
+export function getOrCreateSessionId(): string {
+  let sid = localStorage.getItem(SESSION_KEY)
+  if (!sid) {
+    sid = crypto.randomUUID() // 现代浏览器原生支持
+    localStorage.setItem(SESSION_KEY, sid)
+  } 
+  return sid
+}
+
+
+// 登出时连同会话一起清 -- 换用户不会串会话
+export function clearSession(): void {
+  localStorage.removeItem(SESSION_KEY)
+}
+

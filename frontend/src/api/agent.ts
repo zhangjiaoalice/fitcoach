@@ -29,6 +29,7 @@ export function chat(input: ChatIn): Promise<ChatOut> {
 export interface ChatStreamOptions {
   message: string;
   history?: { role: string; content: string }[];
+  session_id?: string;
   onEvent: (event: AgentStreamEvent) => void;
   signal?: AbortSignal; // 允许调用方中途取消
 }
@@ -60,7 +61,7 @@ export async function chatStream(opts: ChatStreamOptions): Promise<void> {
       Authorization: `Bearer ${token}`,
       Accept: "text/event-stream",
     },
-    body: JSON.stringify({ message: opts.message, history: opts.history }),
+    body: JSON.stringify({ message: opts.message, history: opts.history, session_id: opts.session_id }),
     signal: opts.signal,
   });
 
