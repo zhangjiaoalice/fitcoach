@@ -8,7 +8,7 @@ from app.api.deps import get_current_user
 from app.db.session import get_db
 from app.agent.loop import run_agent, run_agent_stream
 from app.agent.tools.base import AgentContext
-from app.services import agent_service
+from app.services import agent_service, chat_message_service
 from app.models.user import User
 
 router = APIRouter(prefix="/agent", tags=["agent"])
@@ -18,6 +18,7 @@ class ChatIn(BaseModel):
     message: str
     # 会话内历史消息（前端维护，只含 user/assistant 文本）；无历史时为空
     history: list[dict] | None = None
+    session_id: str | None = None
 
 class ChatOut(BaseModel):
     """返回给前端的回复"""
@@ -73,8 +74,13 @@ async def chat_stream(data: ChatIn, current_user: User=Depends(get_current_user)
         # nonlocal 是python的一个关键字，用来在嵌套函数中修改外层函数的变量，而不是全局变量
         nonlocal final_reply, final_iterations, final_tool_calls, final_error
 
+        # 从db读 history - 有session_id 就以db 为准
+        effective_history = data.history or []
+        if data.session_id:
+            effective_history = await chat_message_service.load_history(db, current_user.id, session_id=data.session_id)
+
         try:
-            async for event in run_agent_stream(data.message, ctx, history=data.history):
+            async for event in run_agent_stream(data.message, ctx, history=effective_history):
                 # 转发给前端
                 yield __sse_pack(event)
 
@@ -93,6 +99,12 @@ async def chat_stream(data: ChatIn, current_user: User=Depends(get_current_user)
         finally:
             # 无论成功还是失败，写一条trace 落库
             try:
+                try:
+
+                    if data.session_id:
+                        await chat_message_service.save_turn(db, current_user.id, data.session_id, data.message, final_reply)
+                except Exception as e:
+                    print(f"[chat_message_service.save_turn 失败] {e}")
                 await agent_service.save_trace(
                     db,
                     user_id=current_user.id,

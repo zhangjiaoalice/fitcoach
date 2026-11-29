@@ -25,6 +25,7 @@ from app.models.workout_log import WorkoutLog  # noqa: F401
 from app.models.weight_log import WeightLog  # noqa: F401
 from app.models.agent_traces import AgentTrace  # noqa: F401
 from app.models.knowledge import Knowledge  # noqa: F401
+from app.models.chat_message import ChatMessage  # noqa: F401
 
 config = context.config
 
