@@ -7,7 +7,7 @@ User 表模型
 """
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, String, false, func
+from sqlalchemy import DateTime, String, false, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.session import Base

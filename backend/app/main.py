@@ -9,7 +9,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
-from app.api.routes import auth, profile, diet_log, workout_log, weight_log, agent, record
+from app.api.routes import auth, profile, diet_log, workout_log, weight_log, agent, record, knowledge
 
 
 # 应用生命周期管理
@@ -63,3 +63,6 @@ app.include_router(agent.router)
 
 # 挂载记录路由 /record
 app.include_router(record.router)
+
+# 挂载知识库查询路由 /knowledge
+app.include_router(knowledge.router)
