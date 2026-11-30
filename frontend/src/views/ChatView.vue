@@ -3,7 +3,7 @@ import { nextTick, onMounted, onUnmounted, ref } from "vue";
 import { useRouter, useRoute } from "vue-router";
 
 import Icon from "../components/Icon.vue";
-import { chatStream } from "../api/agent";
+import { chatStream, getHistory } from "../api/agent";
 import { ApiError } from "../api/client";
 import Mascot from "../components/Mascot.vue";
 import { emit as emitBus, type DataScope } from "../lib/eventBus";
@@ -388,8 +388,43 @@ function toolStatusLabel(status: ToolCallTrace["status"]): string {
   return status === "running" ? "进行中" : status === "done" ? "完成" : "失败";
 }
 
+/**
+ * 会话历史回放：进入聊天页时从后端拉取该 session 的历史气泡。
+ * 情景记忆已落库，但前端之前只写不读——刷新页面气泡会丢失。
+ * 这里补上"读"的环节，让刷新后历史对话还在。
+ *
+ * 注意：欢迎语(id=0)保留在最前，历史消息用 nextId++ 追加其后，
+ *       保证 id 不与后续新消息冲突。回放失败不阻断聊天。
+ */
+async function replayHistory(): Promise<void> {
+  try {
+    const data = await getHistory(sessionId);
+    if (!data.messages || data.messages.length === 0) return;
+    const replayed: ChatMessage[] = data.messages.map((m) => {
+      if (m.role === "user") {
+        return { id: nextId++, type: "user", text: m.content };
+      }
+      return {
+        id: nextId++,
+        type: "assistant",
+        text: m.content,
+        toolCalls: [],        // 历史只存了文本，工具调用记录在 agent_traces 里
+        iterations: 0,
+        streaming: false,
+      };
+    });
+    messages.value.push(...replayed);
+    await nextTick();
+    scrollToBottom();
+  } catch (e) {
+    // 回放是非关键路径，失败就静默（比如后端接口挂了）
+    console.warn("[ChatView] 历史回放失败:", e);
+  }
+}
+
 onMounted(() => {
   scrollToBottom();
+  void replayHistory();
   if(toolKey) {
     activeTool.value = quickTools.find(item => item.key === toolKey);
     if(activeTool.value) {

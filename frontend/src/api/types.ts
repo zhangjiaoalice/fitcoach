@@ -179,3 +179,18 @@ export interface KnowledgeItem {
   token_count: number | null;
   created_time: string;
 }
+
+// ─────────────────────────────────────────────
+// 会话历史回放 (GET /agent/history)
+// ─────────────────────────────────────────────
+export interface HistoryMessage {
+  role: string;
+  content: string;
+  created_at: string;
+}
+
+export interface HistoryOut {
+  session_id: string;
+  count: number;
+  messages: HistoryMessage[];
+}

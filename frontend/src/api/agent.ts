@@ -3,8 +3,18 @@
  * chat        - 非流式
  * chatStream  - 流式 SSE
  */
-import { ApiError, getToken, handleUnauthorized } from "./client";
-import type { AgentStreamEvent, ChatIn, ChatOut } from "./types";
+import { ApiError, apiFetch, getToken, handleUnauthorized } from "./client";
+import type { AgentStreamEvent, ChatIn, ChatOut, HistoryOut } from "./types";
+
+/**
+ * 拉取会话历史（情景记忆回放）。
+ * 后端按 user_id + session_id 隔离，只返回当前用户的该会话。
+ */
+export function getHistory(sessionId: string): Promise<HistoryOut> {
+  return apiFetch<HistoryOut>(
+    `/agent/history?session_id=${encodeURIComponent(sessionId)}`
+  );
+}
 
 // ─────────────────────────────────────────────
 // 非流式(保留,方便对比)
