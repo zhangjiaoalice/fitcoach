@@ -56,6 +56,24 @@ const routes: RouteRecordRaw[] = [
     component: () => import("./views/MeView.vue"),
     meta: { requiresAuth: true },
   },
+  {
+    path: "/profile",
+    name: "profile",
+    component: () => import("./views/ProfileView.vue"),
+    meta: { requiresAuth: true, hideTabbar: true },
+  },
+  {
+    path: "/plan",
+    name: "plan",
+    component: () => import("./views/PlanView.vue"),
+    meta: { requiresAuth: true, hideTabbar: true },
+  },
+  {
+    path: "/knowledge",
+    name: "knowledge",
+    component: () => import("./views/KnowledgeView.vue"),
+    meta: { requiresAuth: true, hideTabbar: true },
+  },
 ];
 
 const router = createRouter({

@@ -48,6 +48,26 @@
   --shadow-success: 0 4px 0 #46A302;
 
   --font-sans: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', Roboto, sans-serif;
+
+  /*
+  * v3 精致质感令牌（新子页面专用：个人画像/计划中心/知识库）
+  * 不动上面的卡通令牌，避免影响首页/chat 等已有页面。
+  * 特点：细边框、大圆角、柔和底色，靠留白分层而非厚底阴影。
+  */
+  --v3-primary: #3B82F6;
+  --v3-primary-soft: #EFF6FF;
+  --v3-success: #16A34A;
+  --v3-success-soft: #DCFCE7;
+  --v3-surface: #FFFFFF;
+  --v3-surface-soft: #F8FAFC;
+  --v3-bg: #F1F5F9;
+  --v3-border: #E8ECF2;
+  --v3-border-strong: #D9E0EA;
+  --v3-text: #1E293B;
+  --v3-text-sub: #64748B;
+  --v3-text-light: #94A3B8;
+  --v3-radius: 16px;
+  --v3-radius-lg: 22px;
 }
 
 * {

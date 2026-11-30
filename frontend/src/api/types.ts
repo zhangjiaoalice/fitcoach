@@ -167,3 +167,15 @@ export type AgentStreamEvent =
   | StreamToolResultEvent
   | StreamDoneEvent
   | StreamErrorEvent;
+
+// ─────────────────────────────────────────────
+// 健身知识库 (对应 knowledge 表，只读)
+// ─────────────────────────────────────────────
+export interface KnowledgeItem {
+  id: number;
+  title: string;
+  source: string;
+  content: string;
+  token_count: number | null;
+  created_time: string;
+}

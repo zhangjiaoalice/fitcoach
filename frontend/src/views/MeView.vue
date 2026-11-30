@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
-import { profile } from "../api/mock";
 import Icon from "../components/Icon.vue";
 import { clearToken } from "../api/client";
 import { resetProfileCache } from "../router";
 import Mascot from "../components/Mascot.vue";
+import { getProfile } from "../api/profile";
+import type { ProfileOut } from "../api/types";
 
 interface MenuItem {
   icon: string;
@@ -15,13 +17,30 @@ interface MenuItem {
 
 const items: MenuItem[] = [
   { icon: "chat", label: "AI 教练", desc: "对话式健身减脂咨询", route: "chat" },
-  { icon: "user", label: "个人画像", desc: "身高体重、目标、饮食偏好" },
-  { icon: "record", label: "计划中心", desc: "查看与调整每周计划" },
-  { icon: "doc", label: "健身知识库", desc: "RAG 知识问答来源" },
+  { icon: "user", label: "个人画像", desc: "身高体重、目标、饮食偏好", route: "profile" },
+  { icon: "record", label: "计划中心", desc: "查看与调整每周计划", route: "plan" },
+  { icon: "doc", label: "健身知识库", desc: "RAG 知识问答来源", route: "knowledge" },
   // { icon: "spinner", label: "Agent Trace", desc: "工具调用与执行链路" },
 ];
 
 const router = useRouter();
+const profile = ref<ProfileOut | null>(null);
+
+// 减脂天数：从画像创建时间算，纯展示；加载失败时降级为“—”
+const dayCount = computed(() => {
+  if (!profile.value) return null;
+  const days =
+    Math.floor((Date.now() - new Date(profile.value.created_at).getTime()) / 86400000) + 1;
+  return Math.max(1, days);
+});
+
+onMounted(async () => {
+  try {
+    profile.value = await getProfile();
+  } catch {
+    // 顶部信息是非关键的，加载失败就显示占位，不阻断菜单
+  }
+});
 
 function goItem(item: MenuItem): void {
   if (item.route) router.push({ name: item.route });
@@ -38,7 +57,7 @@ function logout(): void {
   <header class="hd">
     <div>
       <h1>我的</h1>
-      <p>减脂第 {{ profile.dayCount }} 天 · ⭐ Lv.5</p>
+      <p>{{ dayCount ? `减脂第 ${dayCount} 天 · ⭐ Lv.5` : "开启你的减脂之旅" }}</p>
     </div>
     <Mascot type="momo" variant="avatar" :size="48" />
   </header>
