@@ -38,7 +38,11 @@ def parse_markdown(text: str) -> list[dict]:
     current_title = None # 记录当前的标题
     current_lines = [] # 记录当前扫描的行的内容, 目的是将多行合并为一个段落
 
-    # 逐行扫描，遇到 “## ” 就切为新的一段
+    # 逐行扫描：
+    #   - 遇到 "## " 二级标题 → 切为新的一段
+    #   - 遇到 "# " 一级标题 → 收尾当前段并重置，一级标题本身不入段
+    #     （它是章节分区标记，不属于任何分片；以前不处理会把下一章标题吞进上一段，
+    #      比如"硬拉的核心激活"结尾混进"# 营养学基础"，污染检索和分类）
     for line in text.split('\n'):
         if line.startswith('## '):
             if current_title:
@@ -49,6 +53,15 @@ def parse_markdown(text: str) -> list[dict]:
                 })
             current_title = line[3:].strip()
             current_lines = [] # 清空当前段
+        elif line.startswith('# '):
+            # 一级标题：收尾当前段，然后重置（其内容要等下一个 ## 才归属）
+            if current_title:
+                sections.append({
+                    "title": current_title,
+                    "content": "\n".join(current_lines).strip()
+                })
+            current_title = None
+            current_lines = []
         elif current_title is not None:
             # 不是新的标题，继续添加到当前段
             current_lines.append(line)
