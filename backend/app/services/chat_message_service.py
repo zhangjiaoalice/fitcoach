@@ -55,3 +55,26 @@ async def save_turn(
     await db.refresh(messages[0])
     if len(messages) > 1:
         await db.refresh(messages[1])
+
+
+async def list_session_messages(db: AsyncSession, user_id: int, session_id: str) -> list[dict]:
+    """
+    读出该会话的全部消息（不截断），按时间正序，供前端回放气泡。
+    和 load_history 的区别：那个只取最近 MAX_HISTORY 条喂 LLM，这里要全量。
+    """
+    stmt = (
+        select(ChatMessage)
+        .where(ChatMessage.user_id == user_id, ChatMessage.session_id == session_id)
+        # 直接用正序 + id 二级排序（同秒稳定），不需要 desc + reversed
+        .order_by(ChatMessage.created_at.asc(), ChatMessage.id.asc())
+    )
+    result = await db.execute(stmt)
+    rows = result.scalars().all()
+    return [
+        {
+            "role": m.role,
+            "content": m.content,
+            "created_at": m.created_at,   # schema 的 HistoryMessageOut 要求这个字段
+        }
+        for m in rows
+    ]

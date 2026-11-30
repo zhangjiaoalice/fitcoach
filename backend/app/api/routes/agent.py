@@ -1,4 +1,5 @@
 import json
+from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
@@ -10,21 +11,9 @@ from app.agent.loop import run_agent, run_agent_stream
 from app.agent.tools.base import AgentContext
 from app.services import agent_service, chat_message_service
 from app.models.user import User
+from app.schemas.chat_message import ChatIn, ChatOut, HistoryOut
 
 router = APIRouter(prefix="/agent", tags=["agent"])
-
-class ChatIn(BaseModel):
-    """前端发来的对话请求"""
-    message: str
-    # 会话内历史消息（前端维护，只含 user/assistant 文本）；无历史时为空
-    history: list[dict] | None = None
-    session_id: str | None = None
-
-class ChatOut(BaseModel):
-    """返回给前端的回复"""
-    reply: str
-    iterations: int
-    tool_calls: list[dict] | None = None
 
 def __sse_pack(event: dict) -> str:
     """把dict 事件序列化 SSE 格式"""
@@ -127,3 +116,13 @@ async def chat_stream(data: ChatIn, current_user: User=Depends(get_current_user)
                 "Connection": "keep-alive"
             }
         )
+
+
+@router.get('/history', response_model=HistoryOut)
+async def get_history(session_id: str, current_user=Depends(get_current_user), db: AsyncSession=Depends(get_db)):
+    history = await chat_message_service.list_session_messages(db, current_user.id, session_id)
+    return HistoryOut(
+        session_id=session_id,
+        count=len(history),
+        messages=history
+    )
