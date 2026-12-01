@@ -38,7 +38,9 @@ const router = useRouter();
 // 获取路由参数
 const route = useRoute();
 
-const { toolKey } = route.query;
+const { toolKey, prefill } = route.query;
+// plan 弹层的默认预填词：从计划中心跳过来时用，贴合画像生成减脂计划
+const PLAN_PREFILL = "根据我的画像帮我生成一份减脂计划";
 
 function goBack(): void {
   if (window.history.length > 1) router.back();
@@ -154,9 +156,10 @@ const quickTools: QuickTool[] = [
 const activeTool = ref<QuickTool | null>(null);
 const toolInput = ref("");
 
-function openTool(t: QuickTool): void {
+function openTool(t: QuickTool, preset = ""): void {
   activeTool.value = t;
-  toolInput.value = "";
+  // 有预填词就用它，否则清空（手动点工具栏时保持空输入框）
+  toolInput.value = preset;
   // 聚焦到弹层 input（nextTick 等 DOM 挂上）
   void nextTick(() => {
     const el = document.getElementById(
@@ -425,11 +428,19 @@ async function replayHistory(): Promise<void> {
 onMounted(() => {
   scrollToBottom();
   void replayHistory();
-  if(toolKey) {
-    activeTool.value = quickTools.find(item => item.key === toolKey);
-    if(activeTool.value) {
-      openTool(activeTool.value);
+  const preset =
+    typeof prefill === "string" && prefill.trim() ? prefill : "";
+
+  // 从其他页面带 toolKey 跳来：自动弹起对应工具弹层（prefill 填进弹层）
+  if (toolKey) {
+    const t = quickTools.find((item) => item.key === toolKey);
+    if (t) {
+      // plan 工具没显式 prefill 时用默认提示词
+      openTool(t, preset || (t.key === "plan" ? PLAN_PREFILL : ""));
     }
+  } else if (preset) {
+    // 没带 toolKey 但带了 prefill（如知识库详情页"问教练"）：填进主输入框
+    inputText.value = preset;
   }
 });
 onUnmounted(stopTyping);

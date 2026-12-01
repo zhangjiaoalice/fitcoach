@@ -194,3 +194,34 @@ export interface HistoryOut {
   count: number;
   messages: HistoryMessage[];
 }
+
+// ─────────────────────────────────────────────
+// 计划中心 (GET /plan)
+// 与 backend/app/api/routes/plan.py 返回结构对齐
+// ─────────────────────────────────────────────
+export type DayType = "push" | "pull" | "squat" | "cardio" | "rest";
+
+export interface PlanDayOut {
+  day: string;
+  type: DayType;
+  title: string;
+  tag: string;
+  duration_min: number;
+  est_kcal: number;        // 单次训练消耗估算（由 estimated_kcal 映射）
+  daily_intake_kcal: number;
+  protein_g: number;
+  exercises: string[];
+}
+
+export interface PlanOut {
+  mode: "flat" | "matched";
+  bmr: number;
+  intake_baseline: number;
+  daily_deficit: number;
+  plan_days: number;
+  extended: boolean;
+  extended_reason: string | null;
+  freq_adjusted_reason: string | null;
+  safety_notice: string | null;  // 健康备注硬约束（后端从 _safety_notice 改名）
+  weekly: PlanDayOut[];
+}

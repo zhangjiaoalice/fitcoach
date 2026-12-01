@@ -86,6 +86,11 @@ async function load(): Promise<void> {
   }
 }
 
+// 点卡片跳详情页（带 id，详情页会自己拉列表按 id 找，支持直接刷新）
+function openDetail(it: KnowledgeItem): void {
+  router.push({ name: "knowledge-detail", params: { id: String(it.id) } });
+}
+
 onMounted(load);
 </script>
 
@@ -139,8 +144,21 @@ onMounted(load);
 
       <div v-for="group in grouped" :key="group.source">
         <p class="src-group">{{ group.source }}</p>
-        <div v-for="it in group.list" :key="it.id" class="doc-item">
-          <span class="src">{{ it.source }}</span>
+        <div
+          v-for="it in group.list"
+          :key="it.id"
+          class="doc-item"
+          role="button"
+          tabindex="0"
+          :aria-label="`查看知识详情：${it.title}`"
+          @click="openDetail(it)"
+          @keydown.enter="openDetail(it)"
+          @keydown.space.prevent="openDetail(it)"
+        >
+          <div class="item-head">
+            <span class="src">{{ it.source }}</span>
+            <span class="more" aria-hidden="true">›</span>
+          </div>
           <h3>{{ it.title }}</h3>
           <p class="snippet">{{ it.content }}</p>
           <div class="foot">
@@ -298,7 +316,19 @@ onMounted(load);
   border-radius: 14px;
   padding: 13px 14px;
   margin-bottom: 10px;
+  cursor: pointer;
+  transition: border-color .15s, transform .15s, box-shadow .15s;
 }
+.doc-item:hover {
+  border-color: var(--v3-primary);
+  transform: translateY(-2px);
+  box-shadow: 0 4px 12px rgba(59,130,246,.12);
+}
+.doc-item:focus-visible {
+  outline: 2px solid var(--v3-primary);
+  outline-offset: 2px;
+}
+.item-head { display: flex; align-items: center; justify-content: space-between; }
 .doc-item .src {
   display: inline-block;
   font-size: 10px;
@@ -309,6 +339,8 @@ onMounted(load);
   border-radius: 6px;
   margin-bottom: 8px;
 }
+.doc-item .more { font-size: 20px; color: var(--v3-text-light); line-height: 1; }
+.doc-item:hover .more { color: var(--v3-primary); }
 .doc-item h3 {
   font-size: 14px;
   font-weight: 700;

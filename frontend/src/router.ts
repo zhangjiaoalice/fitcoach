@@ -74,6 +74,12 @@ const routes: RouteRecordRaw[] = [
     component: () => import("./views/KnowledgeView.vue"),
     meta: { requiresAuth: true, hideTabbar: true },
   },
+  {
+    path: "/knowledge/:id",
+    name: "knowledge-detail",
+    component: () => import("./views/KnowledgeDetailView.vue"),
+    meta: { requiresAuth: true, hideTabbar: true },
+  },
 ];
 
 const router = createRouter({
