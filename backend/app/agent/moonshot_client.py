@@ -12,12 +12,19 @@ logger = logging.getLogger(__name__)
 
 settings = get_settings()
 
-async def chat_completion(messages: list[dict], tools: list[dict] | None = None) -> dict:
+async def chat_completion(
+    messages: list[dict],
+    tools: list[dict] | None = None,
+    tool_choice: str | None = None,
+) -> dict:
     """ 
     调 Moonshot 的对话接口
     参数：
         messages: [{"role": "system" / "user" / "tool" / "assistant", "content": ...}, ...]
         tools: 可选，工具定义列表（OpenAI 格式）
+        tool_choice: 可选，"required" 强制模型必须调工具（用于计划类意图防空承诺）。
+                     注意 kimi-k3 是 thinking 模型，只接受字符串 "required"，
+                     不接受 {"type":"function",...} 指定具体函数（会报 specified incompatible）。
     返回：
         Moonshot 响应 JSON(完整对象，含 choices/usage 等)
 
@@ -41,6 +48,9 @@ async def chat_completion(messages: list[dict], tools: list[dict] | None = None)
     # 工具
     if tools:
         payload["tools"] = tools
+    # 强制调工具（仅计划类意图首轮用；kimi-k3 只吃 "required" 字符串）
+    if tool_choice:
+        payload["tool_choice"] = tool_choice
 
     # 发送请求
     # timeout: LLM 的调用可能很慢， httpx 默认5s，一超时就认为api挂了，给LLM 调用留够时间
@@ -64,11 +74,16 @@ async def chat_completion(messages: list[dict], tools: list[dict] | None = None)
         return response.json()
 
 
-async def chat_completion_stream(messages: list[dict], tools: list[dict] | None = None) -> AsyncGenerator[dict, None]:
+async def chat_completion_stream(
+    messages: list[dict],
+    tools: list[dict] | None = None,
+    tool_choice: str | None = None,
+) -> AsyncGenerator[dict, None]:
     """
     流式调用moonshot
     yield 出来的每一项是 choices[0]: {"delta": {...}, "finish_reason":"..."}
     调用方按 delta.content 拼文本， 按delta.tool_calls 按 index 拼工具
+    tool_choice: 同 chat_completion，计划类意图首轮传 "required" 强制调工具
     """
 
     url = settings.moonshot_base_url + "/chat/completions"
@@ -86,6 +101,8 @@ async def chat_completion_stream(messages: list[dict], tools: list[dict] | None 
 
     if tools:
         payload["tools"] = tools
+    if tool_choice:
+        payload["tool_choice"] = tool_choice
 
     async with httpx.AsyncClient(timeout=60) as client:
         async with client.stream("POST", url, headers=headers, json=payload) as response:

@@ -13,3 +13,4 @@ from app.agent.tools import log_weight # noqa: F401
 from app.agent.tools import search_knowledge # noqa: F401
 from app.agent.tools import log_water # noqa: F401
 from app.agent.tools import web_search # noqa: F401
+from app.agent.tools import generate_plan # noqa: F401

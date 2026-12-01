@@ -17,3 +17,11 @@ class KnowledgeOut(BaseModel):
     content: str
     token_count: int | None = None
     created_time: datetime
+
+
+class KnowledgePageOut(BaseModel):
+    """分页返回体：条目 + 游标分页元信息。"""
+    items: list[KnowledgeOut]
+    has_more: bool          # 是否还有下一页
+    next_cursor: int | None # 下一页游标（最后一条的 id）；has_more=False 时为 None
+    total: int              # 当前过滤条件下的总数（供前端显示"结果 N 条"）

@@ -31,10 +31,14 @@ def _build_system_prompt() -> str:
 - 查询用户画像(query_user_profile)
 - 查饮食/训练记录/体重记录(query_diet_by_date/query_workout_by_date/query_weight_trend)
 - 记录饮食/训练/体重/饮水(log_diet/log_workout/log_weight/log_water)
+- 生成训练+饮食计划(generate_plan)：推拉蹲三分化+有氧、每日可摄入热量、蛋白质、达成周期
+- 联网检索权威资料(web_search)：知识库没有覆盖、或需要最新/外部信息时
 - 基于以上数据给出健身、饮食、训练建议
 
 # 工作边界
 - 用户询问个性化建议时，先调query_user_profile 了解基本情况再回答
+- 用户要'制定计划/怎么练/每天吃多少/多久能减到目标'时，调 generate_plan（画像自动读取，无需用户报身高体重）；复杂的计划解读可以配合它返回的 weekly 数据展开
+- 知识库(search_knowledge)没有、或需要最新外部事实时，用 web_search 检索权威来源，别凭记忆编造
 - 用户说“帮我记 xxx时, 调 log_* 工具； 信息不够先追问，别瞎编营养数据”
 - 回答要具体、贴合用户实际，不给通用套话
 
@@ -134,6 +138,33 @@ def _normalize_history(history: list[dict] | None) -> list[dict]:
     return cleaned[-6:]
 
 
+# 计划类意图关键词：命中后首轮强制调工具，避免 LLM 把"我来生成计划"说成纯文本后停住
+_PLAN_INTENT_KEYWORDS = (
+    "计划", "减脂计划", "训练计划", "减重计划", "健身计划",
+    "怎么练", "每天吃多少", "吃多少", "多久能减", "多久减到",
+    "帮我安排训练", "给我排训练", "一周安排", "周计划",
+)
+
+
+def _is_plan_request(message: str) -> bool:
+    """识别"生成计划"类意图（粗筛，宁可多强制也别漏）。"""
+    return any(kw in message for kw in _PLAN_INTENT_KEYWORDS)
+
+
+def _plan_forced_tools() -> tuple[list[dict], str]:
+    """
+    计划意图首轮用的工具集 + tool_choice：
+    只暴露"查画像 / 生成计划"两个，配 required 强制，确保 LLM 一定发起工具调用。
+    kimi-k3 thinking 模型只吃 "required" 字符串，不能指定具体函数。
+    """
+    names = ("query_user_profile", "generate_plan")
+    tools = [
+        TOOL_REGISTRY[n].to_openai_schema()
+        for n in names if n in TOOL_REGISTRY
+    ]
+    return tools, "required"
+
+
 async def run_agent(
         user_message: str,
         ctx: AgentContext,
@@ -166,14 +197,24 @@ async def run_agent(
     ]
 
     # 从 TOOL_REGISTRY 中获取所有的工具，并将所有工具转换成 openai JSON schema 格式
-    tools = [t.to_openai_schema() for t in TOOL_REGISTRY.values()]
+    all_tools = [t.to_openai_schema() for t in TOOL_REGISTRY.values()]
+
+    # 计划类意图：首轮强制调工具（收窄工具集 + required），杜绝"好的我来生成"空承诺
+    force_plan = _is_plan_request(user_message)
 
     # 记录工具调用的次数，方便debug和trace list[dict]
     tool_calls_records = []  
 
     for i in range(max_iterations):
+        # 首轮若为计划意图，收窄工具并强制调用；后续轮次恢复全量，让 LLM 能收尾输出文本
+        if force_plan and i == 0:
+            tools, tc_choice = _plan_forced_tools()
+            print(f"[loop] 计划意图命中，首轮强制调工具 tool_choice={tc_choice}")
+        else:
+            tools, tc_choice = all_tools, None
+
         # 调用 LLM
-        resp = await chat_completion(messages, tools)
+        resp = await chat_completion(messages, tools, tool_choice=tc_choice)
         msg = resp["choices"][0]["message"]
 
         tool_calls = msg.get("tool_calls")
@@ -262,7 +303,10 @@ async def run_agent_stream(
     ]
 
     # 从 TOOL_REGISTRY 中获取所有的工具，并将所有工具转换成 openai JSON schema 格式
-    tools = [t.to_openai_schema() for t in TOOL_REGISTRY.values()]
+    all_tools = [t.to_openai_schema() for t in TOOL_REGISTRY.values()]
+
+    # 计划类意图：首轮强制调工具（收窄工具集 + required），杜绝"好的我来生成"空承诺
+    force_plan = _is_plan_request(user_message)
 
     # 记录工具调用的次数，方便debug和trace list[dict]
     tool_calls_records = []
@@ -271,6 +315,13 @@ async def run_agent_stream(
     final_reply = ""
 
     for i in range(max_iterations):
+        # 首轮若为计划意图，收窄工具并强制调用；后续轮次恢复全量，让 LLM 能收尾输出文本
+        if force_plan and i == 0:
+            tools, tc_choice = _plan_forced_tools()
+            print(f"[loop] 计划意图命中，首轮强制调工具 tool_choice={tc_choice}")
+        else:
+            tools, tc_choice = all_tools, None
+
         # 累计assistant content
         content_buf = ""
         # index -> {id, name, argument_str}, index 对应工具 序号， 流式msg 每次至给一个小片，工具按index归组
@@ -279,7 +330,7 @@ async def run_agent_stream(
         finish_reason: str | None = None
 
         # 消费流式帧
-        async for choice in chat_completion_stream(messages, tools):
+        async for choice in chat_completion_stream(messages, tools, tool_choice=tc_choice):
             # 当前帧的增量文本/工具调用片段
             delta = choice.get("delta") or {} 
             # 拼content
