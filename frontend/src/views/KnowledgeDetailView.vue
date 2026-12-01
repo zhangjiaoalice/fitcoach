@@ -1,15 +1,10 @@
 <script setup lang="ts">
-/**
- * 知识库详情页（卡通可爱风格）
- *   - 列表页点卡片进来，展示完整 content（列表页只显示 2 行摘要）
- *   - 支持直接刷新：本地没数据时自己拉 GET /knowledge 按 id 找
- *   - 数据与列表页同源（都是 knowledge 表），无新后端接口
- */
 import { computed, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import Mascot from "../components/Mascot.vue";
-import { listKnowledge } from "../api/knowledge";
+import { getKnowledgeById } from "../api/knowledge";
+import { ApiError } from "../api/client";
 import type { KnowledgeItem } from "../api/types";
 
 const route = useRoute();
@@ -21,8 +16,10 @@ const errorMsg = ref<string | null>(null);
 
 // 分类逻辑与列表页保持一致（只用 title 判断，不掺 content）
 function categoryOf(title: string): string {
-  if (/蛋白|碳水|脂肪|营养|膳食|饮食|热量|卡路里|断食/.test(title)) return "营养";
-  if (/训练|卧推|深蹲|硬拉|力量|有氧|拉伸|肌肉|运动|组数/.test(title)) return "训练";
+  if (/蛋白|碳水|脂肪|营养|膳食|饮食|热量|卡路里|断食/.test(title))
+    return "营养";
+  if (/训练|卧推|深蹲|硬拉|力量|有氧|拉伸|肌肉|运动|组数/.test(title))
+    return "训练";
   if (/健康|疾病|损伤|安全|禁忌|不适/.test(title)) return "健康";
   return "营养";
 }
@@ -48,13 +45,22 @@ const paragraphs = computed(() => {
 async function load(): Promise<void> {
   loading.value = true;
   errorMsg.value = null;
+  item.value = null;
   try {
-    const all = await listKnowledge();
-    // URL 参数是 string，接口 id 是 number，统一转字符串比较
-    item.value = all.find((it) => String(it.id) === String(route.params.id)) ?? null;
-    if (!item.value) errorMsg.value = "没找到这条知识，可能已被更新";
+    // route.params.id 是 string，后端参数是 int，必须 Number() 转换，否则 422
+    const id = Number(route.params.id);
+    if (!Number.isInteger(id)) {
+      errorMsg.value = "无效的知识编号";
+      return;
+    }
+    item.value = await getKnowledgeById(id);
   } catch (e: unknown) {
-    errorMsg.value = e instanceof Error ? e.message : "加载失败";
+    // 404 来自单条接口；ApiError 由 apiFetch 对非 2xx 抛出
+    if (e instanceof ApiError && e.status === 404) {
+      errorMsg.value = "没找到这条知识，可能已被更新";
+    } else {
+      errorMsg.value = e instanceof Error ? e.message : "加载失败";
+    }
   } finally {
     loading.value = false;
   }
@@ -90,15 +96,19 @@ onMounted(load);
     <div v-else-if="errorMsg" class="state err">
       <Mascot type="momo" variant="avatar" :size="64" />
       <p>{{ errorMsg }}</p>
-      <button class=" candy-btn" @click="load">再找一次</button>
+      <button class="candy-btn" @click="load">再找一次</button>
     </div>
 
     <template v-else-if="item">
       <div class="hero-card">
         <span
           class="cat-tag"
-          :style="{ background: categoryColor[cat], borderColor: categoryColor[cat] }"
-        >{{ cat }}</span>
+          :style="{
+            background: categoryColor[cat],
+            borderColor: categoryColor[cat],
+          }"
+          >{{ cat }}</span
+        >
         <h1>{{ item.title }}</h1>
         <div class="meta">
           <span class="meta-pill">{{ item.source }}</span>
@@ -139,66 +149,186 @@ onMounted(load);
 }
 
 .hd {
-  display: flex; align-items: center; gap: 8px;
-  padding: 4px 0 14px; border-bottom: 2px solid var(--glass-border); margin-bottom: 18px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0 14px;
+  border-bottom: 2px solid var(--glass-border);
+  margin-bottom: 18px;
 }
-.hd h2 { flex: 1; font-size: 19px; font-weight: 700; color: var(--text-1); }
+.hd h2 {
+  flex: 1;
+  font-size: 19px;
+  font-weight: 700;
+  color: var(--text-1);
+}
 .back {
-  width: 34px; height: 34px; border: 2px solid var(--glass-border);
-  background: var(--bg-elevated); border-radius: 50%; font-size: 24px;
-  color: var(--text-1); cursor: pointer; line-height: 1; font-weight: 700;
+  width: 34px;
+  height: 34px;
+  border: 2px solid var(--glass-border);
+  background: var(--bg-elevated);
+  border-radius: 50%;
+  font-size: 24px;
+  color: var(--text-1);
+  cursor: pointer;
+  line-height: 1;
+  font-weight: 700;
 }
-.dot-deco { width: 12px; height: 12px; border-radius: 50%; background: var(--coral); border: 2px solid var(--text-1); }
+.dot-deco {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--coral);
+  border: 2px solid var(--text-1);
+}
 
 /* 加载 / 错误态 */
-.state { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 60px 20px; color: var(--text-2); font-size: 14px; text-align: center; }
-.state.err p { color: var(--danger); }
+.state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 60px 20px;
+  color: var(--text-2);
+  font-size: 14px;
+  text-align: center;
+}
+.state.err p {
+  color: var(--danger);
+}
 
 /* 顶部标题卡 */
 .hero-card {
-  background: var(--bg-elevated); border: 2px solid var(--glass-border);
-  border-radius: var(--radius-lg); box-shadow: var(--shadow-sm);
-  padding: 18px 16px; margin-bottom: 16px; position: relative;
+  background: var(--bg-elevated);
+  border: 2px solid var(--glass-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  padding: 18px 16px;
+  margin-bottom: 16px;
+  position: relative;
 }
 .cat-tag {
-  display: inline-block; font-size: 11px; font-weight: 700; color: #fff;
-  padding: 4px 12px; border-radius: 999px; border: 2px solid; margin-bottom: 12px;
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 700;
+  color: #fff;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 2px solid;
+  margin-bottom: 12px;
 }
-.hero-card h1 { font-size: 20px; font-weight: 800; line-height: 1.4; color: var(--text-1); margin-bottom: 12px; }
-.meta { display: flex; flex-wrap: wrap; gap: 6px; }
-.meta-pill { font-size: 11px; color: var(--text-2); background: var(--brand-light); padding: 4px 10px; border-radius: 999px; }
+.hero-card h1 {
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1.4;
+  color: var(--text-1);
+  margin-bottom: 12px;
+}
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.meta-pill {
+  font-size: 11px;
+  color: var(--text-2);
+  background: var(--brand-light);
+  padding: 4px 10px;
+  border-radius: 999px;
+}
 
 /* 正文卡 */
 .content-card {
-  background: var(--bg-elevated); border: 2px solid var(--glass-border);
-  border-radius: var(--radius-lg); box-shadow: var(--shadow-sm);
-  padding: 16px; margin-bottom: 16px;
+  background: var(--bg-elevated);
+  border: 2px solid var(--glass-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  padding: 16px;
+  margin-bottom: 16px;
 }
-.content-head { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
-.content-head b { font-size: 15px; color: var(--text-1); }
-.book-ic { font-size: 18px; }
-.rag-badge { margin-left: auto; font-size: 10px; color: var(--brand-dark); background: var(--brand-light); padding: 3px 8px; border-radius: 6px; font-weight: 600; }
-.para { font-size: 14px; line-height: 1.85; color: var(--text-2); margin-bottom: 12px; white-space: pre-wrap; word-break: break-word; }
-.para:last-child { margin-bottom: 0; }
+.content-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.content-head b {
+  font-size: 15px;
+  color: var(--text-1);
+}
+.book-ic {
+  font-size: 18px;
+}
+.rag-badge {
+  margin-left: auto;
+  font-size: 10px;
+  color: var(--brand-dark);
+  background: var(--brand-light);
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-weight: 600;
+}
+.para {
+  font-size: 14px;
+  line-height: 1.85;
+  color: var(--text-2);
+  margin-bottom: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.para:last-child {
+  margin-bottom: 0;
+}
 
 /* 问教练卡 */
 .ask-card {
-  display: flex; align-items: center; gap: 12px;
-  background: var(--warning-light); border: 2px solid var(--warning);
-  border-radius: var(--radius-lg); padding: 14px; margin-bottom: 14px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--warning-light);
+  border: 2px solid var(--warning);
+  border-radius: var(--radius-lg);
+  padding: 14px;
+  margin-bottom: 14px;
 }
-.ask-text { flex: 1; display: flex; flex-direction: column; gap: 3px; }
-.ask-text b { font-size: 14px; color: var(--text-1); }
-.ask-text span { font-size: 11px; color: var(--text-2); }
+.ask-text {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.ask-text b {
+  font-size: 14px;
+  color: var(--text-1);
+}
+.ask-text span {
+  font-size: 11px;
+  color: var(--text-2);
+}
 
 /* 糖果按钮：粗边框 + 硬阴影 */
 .candy-btn {
-  border: 2px solid var(--text-1); background: var(--brand);
-  color: #fff; font-size: 13px; font-weight: 700; font-family: inherit;
-  padding: 9px 16px; border-radius: 12px; cursor: pointer;
-  box-shadow: var(--shadow-primary); white-space: nowrap;
+  border: 2px solid var(--text-1);
+  background: var(--brand);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  font-family: inherit;
+  padding: 9px 16px;
+  border-radius: 12px;
+  cursor: pointer;
+  box-shadow: var(--shadow-primary);
+  white-space: nowrap;
 }
-.candy-btn:active { transform: translateY(3px); box-shadow: none; }
+.candy-btn:active {
+  transform: translateY(3px);
+  box-shadow: none;
+}
 
-.foot-note { text-align: center; font-size: 11px; color: var(--text-3); line-height: 1.6; }
+.foot-note {
+  text-align: center;
+  font-size: 11px;
+  color: var(--text-3);
+  line-height: 1.6;
+}
 </style>

@@ -180,6 +180,20 @@ export interface KnowledgeItem {
   created_time: string;
 }
 
+/** 分页返回体（GET /knowledge/page），对应后端 KnowledgePageOut */
+export interface KnowledgePageOut {
+  items: KnowledgeItem[];
+  has_more: boolean;
+  next_cursor: number | null;
+  total: number;              // 当前过滤条件下的总数
+}
+
+/** 分类计数（GET /knowledge/stats），对应后端 KnowledgeStatsOut */
+export interface KnowledgeStatsOut {
+  total: number;
+  categories: Record<string, number>;   // {"营养":6,"训练":3,"健康":0}
+}
+
 // ─────────────────────────────────────────────
 // 会话历史回放 (GET /agent/history)
 // ─────────────────────────────────────────────

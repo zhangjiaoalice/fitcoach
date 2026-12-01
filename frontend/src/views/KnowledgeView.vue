@@ -2,66 +2,51 @@
 /**
  * 健身知识库页（v3 精致质感）
  *   - 搜索 + 分类 chips + 条目列表
- *   - 数据来自 GET /knowledge（knowledge 表只读）
+ *   - 数据来自 GET /knowledge/page（游标分页 + 触底加载）
+ *   - 搜索/分类都下推到后端，前端不再本地过滤——分页后本地过滤会漏结果
+ *   - 分类计数来自 GET /knowledge/stats
  *   - 这些条目正是 search_knowledge 工具检索命中的来源
  */
-import { computed, onMounted, ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
-import { listKnowledge } from "../api/knowledge";
-import type { KnowledgeItem } from "../api/types";
+import { getKnowledgeStats, listKnowledgePage } from "../api/knowledge";
+import type { KnowledgeItem, KnowledgeStatsOut } from "../api/types";
 
 const router = useRouter();
 
-const loading = ref(true);
+const PAGE_SIZE = 20;
+
+const loading = ref(true); // 首屏加载
 const errorMsg = ref<string | null>(null);
-const items = ref<KnowledgeItem[]>([]);
+const items = ref<KnowledgeItem[]>([]); // 累积条目
 const keyword = ref("");
 const activeCategory = ref("全部");
-
 const CATEGORIES = ["全部", "营养", "训练", "健康"] as const;
 
-// 后端 knowledge 表没有 category 字段，这里做前端粗分类。
-// 关键：只用 title 判断（title 是分片的核心主题），不掺 content——
-//   正文里一句"蛋白补充/热量缺口"就把训练段带偏成营养（踩过坑）。
-// 若后续后端补了 category 列，改为用真实字段过滤即可。
-function categoryOf(item: KnowledgeItem): string {
-  const title = item.title;
-  if (/蛋白|碳水|脂肪|营养|膳食|饮食|热量|卡路里|断食/.test(title)) return "营养";
-  if (/训练|卧推|深蹲|硬拉|力量|有氧|拉伸|肌肉|运动|组数/.test(title)) return "训练";
-  if (/健康|疾病|损伤|安全|禁忌|不适/.test(title)) return "健康";
-  return "营养"; // 兜底
-}
+// 游标分页状态
+const cursor = ref<number | null>(null);
+const hasMore = ref(true);
+const loadingMore = ref(false); // 触底加载锁，防重复触发
+const loadMoreError = ref(false); // 触底失败标记：不覆盖整页，只在底部提示重试
+const sentinel = ref<HTMLElement | null>(null);
 
+// 后端给的计数
+const stats = ref<KnowledgeStatsOut | null>(null);
+const total = ref(0); // 当前过滤条件下的总数（分页接口给）
+
+// 分类计数读后端 stats；未到时用 0 兜底，避免前端一套分类口径、后端一套
 const categories = computed(() => {
-  const result = [{ label: "全部", count: items.value.length }];
+  const result = [{ label: "全部", count: stats.value?.total ?? 0 }];
   for (const c of CATEGORIES.slice(1)) {
-    result.push({
-      label: c,
-      count: items.value.filter((it) => categoryOf(it) === c).length,
-    });
+    result.push({ label: c, count: stats.value?.categories[c] ?? 0 });
   }
   return result;
 });
 
-const filtered = computed(() => {
-  const kw = keyword.value.trim().toLowerCase();
-  return items.value.filter((it) => {
-    const catOk =
-      activeCategory.value === "全部" ||
-      categoryOf(it) === activeCategory.value;
-    const kwOk =
-      !kw ||
-      it.title.toLowerCase().includes(kw) ||
-      it.source.toLowerCase().includes(kw) ||
-      it.content.toLowerCase().includes(kw);
-    return catOk && kwOk;
-  });
-});
-
-// 按来源分组展示
+// 按来源分组展示（基于已加载 items，跨页用 Map 合并，顺序稳定）
 const grouped = computed(() => {
   const map = new Map<string, KnowledgeItem[]>();
-  for (const it of filtered.value) {
+  for (const it of items.value) {
     const list = map.get(it.source) ?? [];
     list.push(it);
     map.set(it.source, list);
@@ -73,25 +58,117 @@ const sourceCount = computed(
   () => new Set(items.value.map((i) => i.source)).size
 );
 
-async function load(): Promise<void> {
-  loading.value = true;
-  errorMsg.value = null;
-  try {
-    items.value = await listKnowledge();
-  } catch (e: unknown) {
-    errorMsg.value = e instanceof Error ? e.message : "加载失败";
+// reqSeq 自增，只接受最后一次请求的结果，防搜索防抖/切分类时的竞态覆盖
+let reqSeq = 0;
+
+async function loadPage(reset = false): Promise<void> {
+  const seq = ++reqSeq;
+  if (reset) {
     items.value = [];
+    cursor.value = null;
+    hasMore.value = true;
+    errorMsg.value = null;
+    loadMoreError.value = false;
+    loading.value = true;
+  } else {
+    // 触底：上锁 + 边界判断，防止同一页被拉两次
+    if (loading.value || loadingMore.value || !hasMore.value) return;
+    loadingMore.value = true;
+  }
+
+  try {
+    const res = await listKnowledgePage({
+      keyword: keyword.value.trim() || undefined,
+      category:
+        activeCategory.value === "全部" ? undefined : activeCategory.value,
+      cursor: cursor.value,
+      size: PAGE_SIZE,
+    });
+    if (seq !== reqSeq) return; // 已被更新的请求取代，丢弃本次结果
+    if (reset) items.value = res.items;
+    else items.value.push(...res.items);
+    cursor.value = res.next_cursor;
+    hasMore.value = res.has_more;
+    total.value = res.total;
+  } catch (e: unknown) {
+    if (seq !== reqSeq) return;
+    // 首屏失败才进 errorMsg（整页错误态）；触底失败只标记，保留已加载列表
+    const msg = e instanceof Error ? e.message : "加载失败";
+    if (reset) errorMsg.value = msg;
+    else loadMoreError.value = true;
   } finally {
+    if (seq !== reqSeq) return;
     loading.value = false;
+    loadingMore.value = false;
+  }
+
+  // 数据不足一屏时 sentinel 仍在视口内，observer 不会再触发，主动补页
+  if (seq === reqSeq && hasMore.value) {
+    await nextTick();
+    const el = sentinel.value;
+    if (el && el.getBoundingClientRect().top < window.innerHeight + 80) {
+      void loadPage(false);
+    }
   }
 }
 
-// 点卡片跳详情页（带 id，详情页会自己拉列表按 id 找，支持直接刷新）
+async function loadStats(): Promise<void> {
+  // 计数失败不挡主流程，chips 显示 0 即可
+  try {
+    stats.value = await getKnowledgeStats();
+  } catch {
+    /* 静默 */
+  }
+}
+
+function selectCategory(c: string): void {
+  if (activeCategory.value === c) return;
+  activeCategory.value = c;
+  void loadPage(true); // 换分类必须从头分页
+}
+
+let searchTimer: ReturnType<typeof setTimeout> | undefined;
+watch(keyword, () => {
+  if (searchTimer) clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => void loadPage(true), 350);
+});
+
+let observer: IntersectionObserver | undefined;
+watch(sentinel, (el) => {
+  if (!observer) return;
+  observer.disconnect();
+  if (el) observer.observe(el);
+});
+
+onMounted(() => {
+  void loadStats();
+  void loadPage(true);
+  observer = new IntersectionObserver(
+    (entries) => {
+      const entry = entries[0];
+      if (
+        entry?.isIntersecting &&
+        !loading.value &&
+        !loadingMore.value &&
+        hasMore.value
+      ) {
+        void loadPage(false);
+      }
+    },
+    { rootMargin: "80px" } // 提前 80px 触发，滚动更顺
+  );
+  if (sentinel.value) observer.observe(sentinel.value);
+});
+
+onUnmounted(() => {
+  observer?.disconnect();
+  if (searchTimer) clearTimeout(searchTimer);
+});
+
+// 点卡片跳详情页（详情页改调单条接口，支持直接刷新）
 function openDetail(it: KnowledgeItem): void {
   router.push({ name: "knowledge-detail", params: { id: String(it.id) } });
 }
-
-onMounted(load);
 </script>
 
 <template>
@@ -103,7 +180,7 @@ onMounted(load);
     </header>
 
     <div v-if="loading" class="hint">加载中…</div>
-    <div v-else-if="errorMsg" class="hint error" @click="load">
+    <div v-else-if="errorMsg" class="hint error" @click="loadPage(true)">
       {{ errorMsg }}，点击重试
     </div>
     <template v-else>
@@ -117,7 +194,7 @@ onMounted(load);
           v-for="c in categories"
           :key="c.label"
           :class="{ on: activeCategory === c.label }"
-          @click="activeCategory = c.label"
+          @click="selectCategory(c.label)"
           >{{ c.label }} {{ c.count }}</span
         >
       </div>
@@ -125,7 +202,7 @@ onMounted(load);
       <div class="metrics">
         <div class="metric">
           <div class="label">知识条目</div>
-          <div class="num">{{ items.length }}</div>
+          <div class="num">{{ stats?.total ?? 0 }}</div>
         </div>
         <div class="metric">
           <div class="label">来源数</div>
@@ -133,11 +210,11 @@ onMounted(load);
         </div>
         <div class="metric">
           <div class="label">结果</div>
-          <div class="num hl">{{ filtered.length }}</div>
+          <div class="num hl">{{ total }}</div>
         </div>
       </div>
 
-      <div v-if="filtered.length === 0" class="empty">
+      <div v-if="items.length === 0 && !loading" class="empty">
         <p class="empty-title">没有匹配的条目</p>
         <p class="empty-sub">换个关键词或分类试试</p>
       </div>
@@ -162,10 +239,27 @@ onMounted(load);
           <h3>{{ it.title }}</h3>
           <p class="snippet">{{ it.content }}</p>
           <div class="foot">
-            <span>{{ categoryOf(it) }} · {{ it.token_count ?? 0 }} 字</span>
+            <span>{{ it.token_count ?? 0 }} 字</span>
             <span>{{ it.created_time.slice(0, 10) }}</span>
           </div>
         </div>
+      </div>
+
+      <div
+        ref="sentinel"
+        class="sentinel"
+        :class="{ retry: loadMoreError }"
+        @click="loadMoreError && loadPage(false)"
+      >
+        {{
+          loadingMore
+            ? "加载中…"
+            : loadMoreError
+            ? "加载失败，点击重试"
+            : hasMore
+            ? "上滑加载更多"
+            : "没有更多了"
+        }}
       </div>
 
       <p class="note">
@@ -317,18 +411,22 @@ onMounted(load);
   padding: 13px 14px;
   margin-bottom: 10px;
   cursor: pointer;
-  transition: border-color .15s, transform .15s, box-shadow .15s;
+  transition: border-color 0.15s, transform 0.15s, box-shadow 0.15s;
 }
 .doc-item:hover {
   border-color: var(--v3-primary);
   transform: translateY(-2px);
-  box-shadow: 0 4px 12px rgba(59,130,246,.12);
+  box-shadow: 0 4px 12px rgba(59, 130, 246, 0.12);
 }
 .doc-item:focus-visible {
   outline: 2px solid var(--v3-primary);
   outline-offset: 2px;
 }
-.item-head { display: flex; align-items: center; justify-content: space-between; }
+.item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
 .doc-item .src {
   display: inline-block;
   font-size: 10px;
@@ -339,8 +437,14 @@ onMounted(load);
   border-radius: 6px;
   margin-bottom: 8px;
 }
-.doc-item .more { font-size: 20px; color: var(--v3-text-light); line-height: 1; }
-.doc-item:hover .more { color: var(--v3-primary); }
+.doc-item .more {
+  font-size: 20px;
+  color: var(--v3-text-light);
+  line-height: 1;
+}
+.doc-item:hover .more {
+  color: var(--v3-primary);
+}
 .doc-item h3 {
   font-size: 14px;
   font-weight: 700;
@@ -377,6 +481,16 @@ onMounted(load);
 .empty-sub {
   font-size: 12px;
   color: var(--v3-text-light);
+}
+.sentinel {
+  text-align: center;
+  font-size: 12px;
+  color: var(--v3-text-light);
+  padding: 14px 0;
+}
+.sentinel.retry {
+  color: var(--danger);
+  cursor: pointer;
 }
 .note {
   font-size: 11px;
