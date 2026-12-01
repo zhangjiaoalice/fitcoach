@@ -8,7 +8,7 @@
   所以把规则收拢到这里：关键词表 + 纯函数，service 和 stats 都从这读。
 
 设计：
-  - 只用 title 判断，不掺 content（content 里一句"热量缺口"会把训练段带偏，踩过坑）
+  - 只用 title 判断，不掺 content（content 里一句"热量缺口"会把训练段带偏）
   - 兜底分类 DEFAULT_CATEGORY，保证任何 title 都能落到一个分类
 """
 from typing import Iterable
@@ -24,11 +24,13 @@ DEFAULT_CATEGORY = "营养"
 
 
 def category_of(title: str) -> str:
-    """按标题判分类。TODO(你敲): 遍历 CATEGORY_KEYWORDS，命中任一关键词就返回该分类名，都不命中返回 DEFAULT_CATEGORY。"""
-    # TODO: for cat, kws in CATEGORY_KEYWORDS.items(): ...
-    raise NotImplementedError
+    """按标题判分类:遍历 CATEGORY_KEYWORDS，命中任一关键词就返回该分类名，都不命中返回 DEFAULT_CATEGORY。"""
+    for cat, kws in CATEGORY_KEYWORDS.items():
+        if any(kw in title for kw in kws):
+            return cat
+    return DEFAULT_CATEGORY
 
 
 def category_titles() -> Iterable[str]:
-    """返回所有合法分类名（给 stats 接口初始化计数用）。TODO(你敲): 直接返回 CATEGORY_KEYWORDS 的 keys。"""
-    raise NotImplementedError
+    """返回所有合法分类名（给 stats 接口初始化计数用）:  直接返回 CATEGORY_KEYWORDS 的 keys。"""
+    return CATEGORY_KEYWORDS.keys()

@@ -1,8 +1,8 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
-from app.schemas.knowledge import KnowledgeOut, KnowledgePageOut
+from app.schemas.knowledge import KnowledgeOut, KnowledgePageOut, KnowledgeStatsOut
 from app.services import knowledge_service
 
 router = APIRouter(prefix="/knowledge", tags=["knowledge"])
@@ -30,3 +30,18 @@ async def list_knowledge_page(
     return await knowledge_service.list_knowledge_page(
         db, keyword=keyword, category=category, cursor=cursor, size=size
     )
+
+@router.get("/stats", response_model=KnowledgeStatsOut)
+async def knowledge_stats(db: AsyncSession=Depends(get_db)):
+    """
+    分类计数，前端 chips 用
+    """
+    return await knowledge_service.get_stats(db)
+
+@router.get("/{knowledge_id}", response_model=KnowledgeOut)
+async def get_knowledge(knowledge_id: int, db: AsyncSession=Depends(get_db)):
+    """单条详情"""
+    item = await knowledge_service.get_by_id(db, knowledge_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="知识条目不存在")
+    return item

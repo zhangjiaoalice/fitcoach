@@ -1,7 +1,11 @@
-from sqlalchemy import select
+from sqlalchemy import select, or_, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
+
+from app.core.knowledge_category import CATEGORY_KEYWORDS, category_of, category_titles
+
 from app.models.knowledge import Knowledge
+
 
 async def list_knowledge(db: AsyncSession) -> list[dict]:
     """
@@ -28,8 +32,7 @@ async def list_knowledge_page(
     size: int = 20,
 ) -> dict:
     """
-    分页查询知识条目（供 GET /knowledge/page 用）。
-
+    分页查询知识条目（供 GET /knowledge/page 用）
     参数：
       keyword: 搜索词，匹配 title / source / content（与前端原全字段搜索对齐）
       category: 分类名（营养/训练/健康），来自 app.core.knowledge_category
@@ -38,7 +41,7 @@ async def list_knowledge_page(
 
     返回：{"items": [...], "has_more": bool, "next_cursor": int|None, "total": int}
 
-    关键设计（必懂，面试可讲）：
+    关键设计：
       1. 游标分页而非 offset：WHERE id > cursor ORDER BY id LIMIT size+1。
          多取 1 条判断 has_more，不额外 count；id 稳定，插入新数据不会重复/漏项。
       2. 分类过滤必须下推到 SQL，不能在 Python 里用 category_of() 算——
@@ -46,28 +49,77 @@ async def list_knowledge_page(
          OR(title ILIKE %kw%)，在数据库层过滤。
       3. total 用 count(*) 单独算（带同样的 keyword/category 条件），供前端显示结果数。
     """
-    from sqlalchemy import select, or_, func
-    from app.core.knowledge_category import CATEGORY_KEYWORDS
 
-    # ---- 条件组装（TODO 你敲）----
-    conditions = []
-    # TODO 1: keyword 非空时，加一个 or_(title.ilike(f"%{keyword}%"), source..., content...)
-    #         注意 keyword 要先 strip，空串当没有
-    # TODO 2: category 合法（在 CATEGORY_KEYWORDS 里）时，取该分类的关键词元组，
-    #         拼 or_(Knowledge.title.ilike(f"%{kw}%") for kw in kws) 加进 conditions
-    # TODO 3: cursor 非空时，加 Knowledge.id > cursor
+    # ---- 条件组装----
+    filter_conditions = []
+    if keyword:
+        keyword = keyword.strip()
+        # 模糊条件匹配查询
+        filter_conditions.append(or_(
+            Knowledge.title.ilike(f"%{keyword}%"), 
+            Knowledge.source.ilike(f"%{keyword}%"), 
+            Knowledge.content.ilike(f"%{keyword}%")
+        ))
+    # category 合法（在 CATEGORY_KEYWORDS 里）时，取该分类的关键词元组，拼 or_(Knowledge.title.ilike(f"%{kw}%") for kw in kws) 加进 conditions
+    if category and category in CATEGORY_KEYWORDS:
+        kws = CATEGORY_KEYWORDS[category]
+        filter_conditions.append(or_(
+            Knowledge.title.ilike(f"%{kw}%") for kw in kws
+        ))
+    # 翻页条件：过滤条件 + 游标，只影响 “从哪一条开始”
+    page_conditions = list(filter_conditions)
+    if cursor:
+        page_conditions.append(Knowledge.id > cursor)
+    # ---- 分页主查询----
+    # select(展示字段).where(*conditions).order_by(Knowledge.id).limit(size + 1)
+    stmt = select(
+        Knowledge.id, Knowledge.title, Knowledge.source,
+        Knowledge.content, Knowledge.token_count, Knowledge.created_time
+    ).where(*page_conditions).order_by(Knowledge.id).limit(size+1)
 
-    # ---- 分页主查询（TODO 你敲）----
-    # TODO 4: select(展示字段).where(*conditions).order_by(Knowledge.id).limit(size + 1)
-    # TODO 5: 执行后 rows = result.mappings().all()
-    #         has_more = len(rows) > size
-    #         items = rows[:size]
-    #         next_cursor = items[-1]["id"] if has_more and items else None
-    raise NotImplementedError
+    result = await db.execute(stmt)
+    rows = result.mappings().all()
+    has_more = len(rows) > size
+    items = rows[:size]
+    next_cursor = items[-1]["id"] if has_more and items else None
 
-    # ---- 总数查询（TODO 你敲）----
-    # TODO 6: select(func.count(Knowledge.id)).where(*conditions) 算出 total
-    #         （复用同一份 conditions，保证 total 和 items 口径一致）
 
-    # ---- 返回（TODO 你敲）----
-    # return {"items": items, "has_more": has_more, "next_cursor": next_cursor, "total": total}
+    # ---- 总数查询----
+    #  select(func.count(Knowledge.id)).where(*conditions) 算出 total
+    total_stmt = select(func.count(Knowledge.id)).where(*filter_conditions)
+    total_result = await db.execute(total_stmt)
+    total = total_result.scalar_one()
+
+    return {"items": items,"has_more": has_more, "next_cursor": next_cursor, "total": total}
+
+
+async def get_stats(db: AsyncSession) -> dict:
+    """
+    统计各分类条数
+    - 分页过滤必须只能拿一页，必须下推SQL, 否则漏结果
+    - stats 本来就要看全量，直接在 python 里按title 算，还能和前端 categoryOf() 共用同一份分类口径
+    """
+    stmt = select(Knowledge.title)
+
+    result = await db.execute(stmt)
+    titles = result.scalars().all()
+    counts = {cat: 0 for cat in category_titles()}
+    # 遍历title
+    for title in titles:
+        cat = category_of(title)
+        counts[cat] += 1
+    return {
+        "total": len(titles),
+        "categories": counts
+    }
+
+
+async def get_by_id(db: AsyncSession, knowledge_id: int) -> dict | None:
+    """
+    按id取单条,给详情页直达刷新用
+    找不到返回None, 404 交给路由决定
+    """
+    stmt = select(Knowledge.id, Knowledge.title, Knowledge.source, Knowledge.content, Knowledge.token_count, Knowledge.created_time).where(Knowledge.id == knowledge_id)
+    result = await db.execute(stmt)
+    row = result.mappings().first()
+    return row

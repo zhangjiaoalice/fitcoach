@@ -25,3 +25,11 @@ class KnowledgePageOut(BaseModel):
     has_more: bool          # 是否还有下一页
     next_cursor: int | None # 下一页游标（最后一条的 id）；has_more=False 时为 None
     total: int              # 当前过滤条件下的总数（供前端显示"结果 N 条"）
+
+
+class KnowledgeStatsOut(BaseModel):
+    """
+    分类计数，给前端分类 chips 显示 '营养4 / 训练 3 / 健康2'
+    """
+    total: int # 全库总数据量，给“全部” chip 用
+    categories: dict[str, int] # {"营养": 4, "训练": 3, "健康": 2}
