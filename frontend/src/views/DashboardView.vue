@@ -8,17 +8,24 @@ import Mascot from "../components/Mascot.vue";
 
 import { getRecordSummary, type RecordSummary } from "../api/record";
 import { listDietLogs, listWorkoutLogs } from "../api/logs";
+import { getPlan } from "../api/plan";
 import type { DietLogOut, WorkoutLogOut } from "../api/types";
 import { on as onBus } from "../lib/eventBus";
 
 const router = useRouter();
 
-// ─────────────────────────── 常量（暂时写死，Round 2 从 profile 推） ───────────────────────────
-// 这几个目标值应该根据画像(BMR + 目标减脂速度)算出来，从 /profile 读 or 后端 summary 带出
-const DIET_TARGET_KCAL = 1800;
+// ─────────────────────────── 常量 & 计划目标 ───────────────────────────
+// 兜底值：GET /plan 算不出（无画像 / 低 BMR）时才用，同时显示引导去生成计划
+const FALLBACK_TARGET_KCAL = 1800;
+const FALLBACK_TARGET_PROTEIN = 90;
 const WATER_TARGET_ML = 2000;
-// 1800 kcal × 50% / 4 = 225g 碳水；×20% / 4 = 90g 蛋白；×30% / 9 = 60g 脂肪
-const NUTRI_TARGET = { carbs: 225, protein: 90, fat: 60 };
+// 碳水/脂肪目标暂按 fixation（用户选择只对齐热量 + 蛋白质）
+const NUTRI_TARGET = { carbs: 225, fat: 60 };
+
+// 计划目标：来自 GET /plan(flat)，与计划中心"每日热量预算"同一真相
+const planTargetKcal = ref<number | null>(null);
+const planTargetProtein = ref<number | null>(null);
+const needPlan = ref(false); // plan 算不出 → 显示"去制定计划"引导
 
 // ─────────────────────────── 响应式状态 ───────────────────────────
 const loading = ref(true);
@@ -44,6 +51,27 @@ function fromISO(s: string): Date {
 const selectedDate = ref(toISO(new Date())); // 当前选中的日期，默认今天
 const todayStr = toISO(new Date());          // 今天，用于禁止切换到未来
 
+// ─────────────────────────── 计划目标加载 ───────────────────────────
+// GET /plan 读画像实时算（不落库）。画像完善就能算出来，热量/蛋白质与计划中心对齐；
+// 算不出（422，无画像或低 BMR）就标记 needPlan，饮食卡显示引导去生成计划。
+async function loadPlan(): Promise<void> {
+  try {
+    const p = await getPlan("flat");
+    // flat 每天摄入相同；取第一个非 rest 日（没有就取第一条）
+    const days = p.weekly ?? [];
+    const refDay = days.find((d) => d.type !== "rest") ?? days[0];
+    if (!refDay) throw new Error("计划无数据");
+    planTargetKcal.value = refDay.daily_intake_kcal;
+    planTargetProtein.value = refDay.protein_g;
+    needPlan.value = false;
+  } catch {
+    // 算不出计划：目标回退到兜底值，显示引导
+    planTargetKcal.value = null;
+    planTargetProtein.value = null;
+    needPlan.value = true;
+  }
+}
+
 // ─────────────────────────── 数据加载 ───────────────────────────
 async function loadAll(): Promise<void> {
   loading.value = true;
@@ -53,6 +81,7 @@ async function loadAll(): Promise<void> {
       getRecordSummary(selectedDate.value),
       listDietLogs(selectedDate.value),
       listWorkoutLogs(selectedDate.value),
+      loadPlan(), // 计划目标与记录数据一起拉，互不阻塞
     ]);
     summary.value = s;
     dietLogs.value = d;
@@ -123,10 +152,13 @@ const dietIntake = computed<number>(() => {
   return summary.value?.diet?.kcal ?? 0;
 });
 
-const dietTarget = DIET_TARGET_KCAL;
+// 优先用计划目标，算不出时用兜底值
+const dietTarget = computed<number>(() => planTargetKcal.value ?? FALLBACK_TARGET_KCAL);
+const proteinTarget = computed<number>(() => planTargetProtein.value ?? FALLBACK_TARGET_PROTEIN);
 
 const dietScore = computed(() => {
-  const ratio = Math.min(dietIntake.value / dietTarget, 1);
+  // dietTarget 是 computed，必须取 .value；否则 数字/Ref = NaN
+  const ratio = Math.min(dietIntake.value / dietTarget.value, 1);
   return Math.round(ratio * 100);
 });
 
@@ -145,14 +177,20 @@ const gaugeOffset = computed(() =>
 
 // ─────────────────────────── 三大素：从 dietLogs 累加 ───────────────────────────
 //  从 dietLogs 里 reduce 累加 carbs_g / protein_g / fat_g
-//   - 字段可能是 null（用户只填了食物名没填营养），用 ?? 0 兜底
+//   - 后端这些字段是 Decimal，JSON 序列化成字符串（如 "7"）；直接 + 会变字符串拼接
+//     "0" + "4" + "1" = "041"，最后 Math.round 得到 NaN。必须先 Number() 转数字。
+//   - 字段可能是 null（用户只填了食物名没填营养），Number(null ?? 0) 兜底为 0
 //   - 四舍五入到整数再展示
+const num = (v: unknown): number => {
+  const n = Number(v ?? 0);
+  return Number.isFinite(n) ? n : 0;
+};
 const nutrients = computed(() => {
   const totals = dietLogs.value.reduce(
     (acc, log) => ({
-      carbs: acc.carbs + (log.carbs_g ?? 0),
-      protein: acc.protein + (log.protein_g ?? 0),
-      fat: acc.fat + (log.fat_g ?? 0),
+      carbs: acc.carbs + num(log.carbs_g),
+      protein: acc.protein + num(log.protein_g),
+      fat: acc.fat + num(log.fat_g),
     }),
     { carbs: 0, protein: 0, fat: 0 }
   );
@@ -167,7 +205,7 @@ const nutrients = computed(() => {
     {
       label: "蛋白质",
       used: Math.round(totals.protein),
-      total: NUTRI_TARGET.protein,
+      total: proteinTarget.value, // 与计划中心每日蛋白质目标对齐
       unit: "克",
       color: "#58CC02",
     },
@@ -269,6 +307,11 @@ const summaryItems = computed(() => {
 // ─────────────────────────── 路由跳转 ───────────────────────────
 function goChat(): void {
   router.push({ name: "chat" });
+}
+
+// 去制定计划：跳 chat 并带 toolKey=plan，ChatView 会弹起生成计划弹层并预填提示词
+function goPlan(): void {
+  router.push({ name: "chat", query: { toolKey: "plan" } });
 }
 function addData(): void {
   router.push({ name: "diet" });
@@ -383,6 +426,17 @@ function startWorkout(): void {
           <span class="section-ic">🍴</span>
           <span class="section-title">饮食摄入</span>
         </div>
+
+        <!-- 计划算不出（无画像/低BMR）：引导去生成计划，首页目标才能个性化 -->
+        <button v-if="needPlan" class="plan-guide" @click="goPlan">
+          <span class="pg-ic">📋</span>
+          <span class="pg-main">
+            <b>还没有专属热量目标</b>
+            <small>生成减脂计划后，这里的推荐摄入会自动对齐你的计划</small>
+          </span>
+          <span class="pg-btn">去制定 ›</span>
+        </button>
+
         <div class="intake-row">
           <div class="intake-col left">
             <p class="intake-label">饮食摄入</p>
@@ -815,6 +869,46 @@ function startWorkout(): void {
   justify-content: center;
   font-size: 11px;
   font-weight: 900;
+}
+
+/* 计划引导条 */
+.plan-guide {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  background: var(--brand-light);
+  border: 1.5px dashed var(--brand);
+  border-radius: 14px;
+  cursor: pointer;
+  text-align: left;
+}
+.pg-ic {
+  font-size: 22px;
+  flex-shrink: 0;
+}
+.pg-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pg-main b {
+  font-size: 13px;
+  color: var(--brand-dark);
+  font-weight: 800;
+}
+.pg-main small {
+  font-size: 11px;
+  color: var(--text-3);
+}
+.pg-btn {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--brand-dark);
+  white-space: nowrap;
 }
 
 /* 饮食摄入三栏 */

@@ -5,10 +5,11 @@
  *   - 点击 item 跳转到具体记录子页（暂未实现，先 toast 占位）
  *   - 卡通可爱风，和 Dashboard / Onboarding 一致
  */
-import { ref, computed, onMounted } from "vue";
+import { ref, computed, onMounted, onBeforeUnmount } from "vue";
 import { useRouter } from "vue-router";
 import Mascot from "../components/Mascot.vue";
 import { getRecordSummary, type RecordSummary } from "../api/record";
+import { on as onBus } from "../lib/eventBus";
 
 const router = useRouter();
 
@@ -105,8 +106,21 @@ async function fetchSummary(): Promise<void> {
   }
 }
 
+// Agent 落库后自动刷新：和 DashboardView 一样订阅 data-changed。
+// 之前只靠 onMounted 拉一次，若记录页已打开、Agent 在后台写入就不会更新。
+let unsubscribeDataChanged: (() => void) | null = null;
+
 onMounted(() => {
   void fetchSummary();
+  unsubscribeDataChanged = onBus("data-changed", (payload) => {
+    console.debug("[record] data-changed from", payload.source, payload.scope);
+    void fetchSummary();
+  });
+});
+
+onBeforeUnmount(() => {
+  unsubscribeDataChanged?.();
+  unsubscribeDataChanged = null;
 });
 
 // toast 轻提示
