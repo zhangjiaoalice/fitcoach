@@ -2,7 +2,7 @@
 全局配置： 用pydantic-settings 从 .env 中读取配置
 将所有环境相关的值集中到一个Settings 对象中，代码通过 settings.xxx 访问
 -BaseSettings 会自动从环境变量 / .env 文件读取同名字段
-- @lru_cache 保证整个进程值创建一个 Settings 实例（单例）
+- @lru_cache 保证整个进程只创建一个 Settings 实例（单例）
 """
 from functools import lru_cache
 from pydantic_settings import BaseSettings, SettingsConfigDict

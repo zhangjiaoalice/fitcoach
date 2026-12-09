@@ -77,7 +77,7 @@ def _detect_crisis(message: str) -> bool:
 
 def _parse_tool_arguments(fn_name: str, raw: str | None) -> dict:
     """
-    容错解析 LLM 返回的 tool arguments JSON 字符串。
+    容错解析 LLM 返回的 tool arguments JSON 字符串，在LLM 输出不够稳定的时候，尽可能提取出可用的工具参数
 
     Kimi 偶发返回的 arguments 不是单一 JSON 对象，而是拼接了多段，如：
         '{}{"ml":500,...}'    （前导空占位）
@@ -100,6 +100,7 @@ def _parse_tool_arguments(fn_name: str, raw: str | None) -> dict:
         if pos >= len(text):
             break
         try:
+            # consumed 表示刚才成功解析JSON 用掉多少字符
             obj, consumed = dec.raw_decode(text[pos:])
         except json.JSONDecodeError:
             pos += 1
@@ -117,6 +118,7 @@ def _parse_tool_arguments(fn_name: str, raw: str | None) -> dict:
         return first_obj
     print(f"[loop] 工具 {fn_name} 参数解析失败，raw={text[:100]!r}")
     return {}
+
 def _normalize_history(history: list[dict] | None) -> list[dict]:
     """
     规范化前端传来的历史消息，安全兜底：

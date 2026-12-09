@@ -1,0 +1,7 @@
+{
+  "dependencies": ["."],
+  "graphs": {
+    "my_agent": "./app/agent/langgraph/loop_langgraph.py:graph"
+  },
+  "env": ".env"
+} 
